@@ -22,3 +22,6 @@ coverage/
 .roo
 .trae
 .windsurf
+
+# vite temp config artifacts
+vite.config.*.timestamp-*

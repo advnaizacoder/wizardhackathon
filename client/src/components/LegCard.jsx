@@ -18,8 +18,33 @@ const STAT_LABEL = {
 // Bet types graded on team form — no per-game stat panel / game log.
 const QUALITATIVE = new Set(["match_outcome", "future", "btts", "result", "clean_sheet"]);
 
-function monogram(label) {
-  return (label || "?").trim().charAt(0).toUpperCase() || "?";
+// 1–2 letter monogram from an entity name for the photo fallback.
+function initials(label) {
+  const parts = (label || "?").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+// One entity avatar: lazy photo/flag with a graceful onError → monogram.
+function Avatar({ media }) {
+  const [failed, setFailed] = useState(false);
+  const isFlag = media?.type === "country";
+  if (media?.imageUrl && !failed) {
+    return (
+      <img
+        className={`leg-avatar ${isFlag ? "flag" : ""}`}
+        src={media.imageUrl}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        onError={() => setFailed(true)}
+      />
+    );
+  }
+  return (
+    <span className={`leg-avatar mono ${isFlag ? "flag" : ""}`}>{initials(media?.name)}</span>
+  );
 }
 
 // Binary soccer markets carry no line — show the market name, not "Over null".
@@ -52,8 +77,12 @@ export default function LegCard({ leg, index = 0 }) {
       ? "Futures"
       : MARKET_TEXT[leg.market] || leg.normalized || "Market";
 
-  // Entity media: prefer a resolved photo/flag, else a monogram fallback.
-  const media = (leg.media || [])[0] || null;
+  // Entity media: render up to 3 avatars (e.g. both nations in a matchup).
+  // Falls back to a single monogram built from the leg subject.
+  const mediaList = (leg.media || []).slice(0, 3);
+  const avatars = mediaList.length
+    ? mediaList
+    : [{ name: leg.player, type: "player", imageUrl: null }];
   const isIllustrative = !isBinaryMarket && leg.dataSource !== "live";
 
   // recentGames arrives newest-first; render oldest → newest so it reads as a
@@ -95,21 +124,11 @@ export default function LegCard({ leg, index = 0 }) {
     <article className={`leg ${v}`} style={{ "--i": index }}>
       <div className="leg-head">
         <div className="leg-ident">
-          {media?.imageUrl ? (
-            <img
-              className={`leg-avatar ${media.type === "country" ? "flag" : ""}`}
-              src={media.imageUrl}
-              alt={`${leg.player} ${media.type}`}
-              loading="lazy"
-              onError={(e) => {
-                e.currentTarget.style.display = "none";
-              }}
-            />
-          ) : (
-            <span className="leg-avatar mono" aria-hidden="true">
-              {monogram(leg.player)}
-            </span>
-          )}
+          <div className="leg-avatars" aria-hidden="true">
+            {avatars.map((m, i) => (
+              <Avatar key={i} media={m} />
+            ))}
+          </div>
           <div className="leg-title">
             {leg.player}{" "}
             <span className="line-txt">
@@ -140,7 +159,7 @@ export default function LegCard({ leg, index = 0 }) {
       <p className="leg-reason">{leg.reasoning}</p>
 
       {!isBinaryMarket && (
-        <div className="statline">
+        <div className={`statline ${isIllustrative ? "dimmed" : ""}`}>
           <span className="stat-pill">
             Season <b>{leg.stats?.seasonAvg ?? "—"}</b>
           </span>
@@ -153,11 +172,20 @@ export default function LegCard({ leg, index = 0 }) {
           <span className="stat-pill">
             Injury <b>{leg.stats?.injury?.status ?? "—"}</b>
           </span>
+          {isIllustrative && (
+            <span className="stat-illus" title="Estimated placeholder numbers, not real results">
+              illustrative
+            </span>
+          )}
         </div>
       )}
 
       {!isBinaryMarket && games.length > 0 && (
-        <div className="gamelog" role="img" aria-label={gamelogLabel}>
+        <div
+          className={`gamelog ${isIllustrative ? "dimmed" : ""}`}
+          role="img"
+          aria-label={gamelogLabel}
+        >
           <div className="gl-chart">
             {line != null && maxVal > 0 && (
               <div

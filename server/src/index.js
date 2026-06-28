@@ -152,7 +152,7 @@ app.listen(config.port, () => {
   const s = integrationStatus();
   console.log(`\n  Parlay IQ API → http://localhost:${config.port}`);
   console.log(
-    `  Integrations: youcom=${s.youcom} tavily=${s.tavily} insforge=${s.insforge} llm=${s.llm} sportsdata=${s.sportsdata}`
+    `  Integrations: youcom=${s.youcom} tavily=${s.tavily} insforge=${s.insforge} llm=${s.llm}`
   );
   if (Object.values(s).every((v) => v === "mock")) {
     console.log("  ⚡ Running in full MOCK MODE — add API keys to .env to go live.\n");

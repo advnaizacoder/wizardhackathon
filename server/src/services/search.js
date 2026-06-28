@@ -9,7 +9,6 @@
  */
 import { config, has } from "../config.js";
 import { mockPlayerData } from "./mockData.js";
-import { fetchSportsStats } from "./sportsData.js";
 
 const STAT_LABEL = {
   points: "points",
@@ -205,30 +204,20 @@ export async function researchLeg(leg, sport = "auto") {
   const effSport = sport && sport !== "auto" ? sport : leg.sport || "auto";
   const qualitative = isQualitative(leg);
 
-  // --- Stats backbone: qualitative (none) → live sports API → illustrative mock ---
-  let stats;
-  let statsProvider = "illustrative";
-  if (qualitative) {
-    stats = qualitativeStats(leg);
-    statsProvider = "qualitative";
-  } else {
-    const live = await fetchSportsStats(leg, effSport);
-    if (live) {
-      stats = live; // dataSource: "live"
-      statsProvider = "live";
-    } else {
-      stats = mockPlayerData(leg.subject || leg.player, leg.stat, leg.line); // dataSource: "illustrative"
-    }
-  }
+  // --- Stats backbone: qualitative legs carry no numbers; lined legs get an
+  // illustrative mock backbone. Real recent form/context comes from You.com
+  // below (fed to the LLM as notes/sources), not from a dedicated stats API. ---
+  const stats = qualitative
+    ? qualitativeStats(leg)
+    : mockPlayerData(leg.subject || leg.player, leg.stat, leg.line); // dataSource: "illustrative"
 
   const context = {
     leg,
     stats,
     sources: [],
-    providers: { youcom: "mock", tavily: "mock", sportsdata: statsProvider },
+    providers: { youcom: "mock", tavily: "mock" },
     notes: [],
   };
-  if (stats.note) context.notes.push(`Sports data: ${stats.note}`);
 
   const domains = SPORT_DOMAINS[effSport] || null;
 

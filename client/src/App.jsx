@@ -13,7 +13,7 @@ const SPORTS = [
 const LOGO = { soccer: "⚽", football: "🏈", basketball: "🏀", other: "🎯" };
 
 const DEFAULT_PLACEHOLDER =
-  'Paste your parlay, e.g. "LeBron over 25.5 pts + Curry over 4.5 threes"';
+  'e.g. "LeBron over 25.5 pts" — then add another leg';
 
 const STATUS_LINES = [
   "Parsing your parlay…",
@@ -22,6 +22,14 @@ const STATUS_LINES = [
   "Running the model…",
 ];
 
+// Split a full suggestion string into individual legs for the multi-leg stack.
+function splitLegs(text) {
+  return String(text)
+    .split(/\s*\+\s*|\s*,\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 function gaugeColor(v) {
   if (v >= 35) return "var(--sharp)";
   if (v >= 18) return "var(--risky)";
@@ -29,7 +37,7 @@ function gaugeColor(v) {
 }
 
 export default function App() {
-  const [parlay, setParlay] = useState("");
+  const [legs, setLegs] = useState([""]);
   const [sport, setSport] = useState("other");
   const [suggestion, setSuggestion] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -37,7 +45,8 @@ export default function App() {
   const [error, setError] = useState(null);
   const [health, setHealth] = useState(null);
   const [statusIdx, setStatusIdx] = useState(0);
-  const textareaRef = useRef(null);
+  const inputsRef = useRef([]);
+  const wantFocus = useRef(null);
 
   useEffect(() => {
     fetch("/api/health")
@@ -62,6 +71,14 @@ export default function App() {
     };
   }, [sport]);
 
+  // Focus a leg input after add/fill mutates the stack.
+  useEffect(() => {
+    if (wantFocus.current != null) {
+      inputsRef.current[wantFocus.current]?.focus();
+      wantFocus.current = null;
+    }
+  });
+
   // Cycle the analyzing status line while a request is in flight.
   useEffect(() => {
     if (!loading) {
@@ -78,10 +95,37 @@ export default function App() {
   const isMock =
     health && Object.values(health.integrations || {}).every((x) => x === "mock");
 
-  async function analyze(text) {
-    const input = (text ?? parlay).trim();
+  function updateLeg(i, value) {
+    setLegs((prev) => prev.map((l, idx) => (idx === i ? value : l)));
+  }
+
+  function addLeg() {
+    wantFocus.current = legs.length;
+    setLegs((prev) => [...prev, ""]);
+  }
+
+  function removeLeg(i) {
+    setLegs((prev) => {
+      const next = prev.filter((_, idx) => idx !== i);
+      return next.length ? next : [""];
+    });
+    wantFocus.current = Math.max(0, i - 1);
+  }
+
+  function fillSuggestion() {
+    if (!suggestion) return;
+    const parts = splitLegs(suggestion);
+    setLegs(parts.length ? parts : [suggestion]);
+    wantFocus.current = (parts.length || 1) - 1;
+  }
+
+  async function analyze() {
+    const input = legs
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .join(" + ");
     if (!input) {
-      textareaRef.current?.focus();
+      inputsRef.current[0]?.focus();
       return;
     }
     setLoading(true);
@@ -103,21 +147,31 @@ export default function App() {
     }
   }
 
-  function onTextareaKeyDown(e) {
+  function onLegKeyDown(e, i) {
+    // Cmd/Ctrl+Enter analyzes from anywhere.
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
       analyze();
       return;
     }
-    // Tab accepts the ghost suggestion only when the field is empty.
-    if (e.key === "Tab" && !e.shiftKey && parlay === "" && suggestion) {
+    // Tab accepts the ghost suggestion only when Leg 1 is empty.
+    if (e.key === "Tab" && !e.shiftKey && i === 0 && legs[0] === "" && suggestion) {
       e.preventDefault();
-      setParlay(suggestion);
+      fillSuggestion();
+      return;
+    }
+    // Plain Enter chains a new leg from the last filled leg, else analyzes.
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      const isLast = i === legs.length - 1;
+      if (isLast && legs[i].trim()) addLeg();
+      else analyze();
     }
   }
 
   const overallConf = result?.overall?.overallConfidence ?? 0;
   const showEmpty = !result && !error && !loading;
-  const showGhost = parlay === "" && Boolean(suggestion);
+  const canAddLeg = legs[legs.length - 1].trim().length > 0;
 
   return (
     <div className="app">
@@ -146,20 +200,43 @@ export default function App() {
       </header>
 
       <section className="composer">
-        <label htmlFor="parlay-input" className="sr-only">
-          Parlay to analyze
-        </label>
-        <div className="composer-input">
-          <textarea
-            id="parlay-input"
-            ref={textareaRef}
-            value={parlay}
-            onChange={(e) => setParlay(e.target.value)}
-            placeholder={suggestion || DEFAULT_PLACEHOLDER}
-            onKeyDown={onTextareaKeyDown}
-          />
-          {showGhost && (
-            <span className="ghost-hint" aria-hidden="true">⇥ Tab to use</span>
+        <div className="legs-input" role="group" aria-label="Parlay legs">
+          {legs.map((val, i) => (
+            <div className="leg-input-row" key={i}>
+              <span className="leg-input-label" aria-hidden="true">
+                Leg {i + 1}
+              </span>
+              <input
+                type="text"
+                className="leg-input"
+                ref={(el) => (inputsRef.current[i] = el)}
+                value={val}
+                onChange={(e) => updateLeg(i, e.target.value)}
+                onKeyDown={(e) => onLegKeyDown(e, i)}
+                placeholder={
+                  i === 0 ? suggestion || DEFAULT_PLACEHOLDER : "Add another leg…"
+                }
+                aria-label={`Leg ${i + 1}`}
+                autoComplete="off"
+                spellCheck="false"
+              />
+              {legs.length > 1 && (
+                <button
+                  className="leg-remove"
+                  onClick={() => removeLeg(i)}
+                  aria-label={`Remove leg ${i + 1}`}
+                  title="Remove leg"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          ))}
+
+          {canAddLeg && (
+            <button className="add-leg" onClick={addLeg}>
+              <span aria-hidden="true">+</span> Add leg
+            </button>
           )}
         </div>
 
@@ -268,16 +345,16 @@ export default function App() {
           <div className="empty-icon" aria-hidden="true">🧮</div>
           <h3>Grade your parlay in seconds</h3>
           <p>
-            Pick a sport, then paste any parlay — player props or soccer markets
-            (anytime scorer, BTTS, totals, result) — for a per-leg Sharp / Risky /
-            Fade verdict and an overall confidence score. Works instantly on mock
-            data; no API keys required.
+            Pick a sport, then add your legs one at a time — player props, soccer
+            markets (anytime scorer, BTTS, totals, result), team totals, or game
+            outcomes — for a per-leg Sharp / Risky / Fade verdict and an overall
+            confidence score. Works instantly on mock data; no API keys required.
           </p>
           <div className="empty-format">
             <span className="fmt-tag"><b>Player</b> + over/under</span>
             <span className="fmt-tag"><b>Line</b> e.g. 25.5</span>
             <span className="fmt-tag"><b>Markets</b> BTTS · result</span>
-            <span className="fmt-tag">join legs with <b>+</b> or <b>,</b></span>
+            <span className="fmt-tag">one leg per box, <b>+ Add leg</b></span>
           </div>
         </div>
       )}

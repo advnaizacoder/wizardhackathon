@@ -43,9 +43,9 @@ const MARKET_TO_BETTYPE = {
 // Client sport keys are a subset; baseball/hockey collapse to "other" there.
 const CLIENT_SPORTS = new Set(["soccer", "football", "basketball"]);
 
-// Map the LLM's freeform stat phrasing onto the canonical keys that mockData,
-// sportsData, and the client STAT_LABEL understand. Longest match wins. Keeps
-// illustrative baselines + UI labels sane (e.g. "three-pointers made" -> threes).
+// Map the LLM's freeform stat phrasing onto the canonical keys that mockData
+// and the client STAT_LABEL understand. Longest match wins. Keeps illustrative
+// baselines + UI labels sane (e.g. "three-pointers made" -> threes).
 const STAT_CANON = [
   ["passing_yards", ["passing yards", "pass yards", "pass yds", "passing yds"]],
   ["passing_tds", ["passing touchdowns", "passing tds", "pass tds", "passing td", "pass td"]],
