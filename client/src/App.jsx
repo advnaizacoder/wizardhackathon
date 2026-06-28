@@ -2,11 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import LegCard from "./components/LegCard.jsx";
 import Gauge from "./components/Gauge.jsx";
 
-const EXAMPLES = [
-  "LeBron over 25.5 pts + Curry over 4.5 threes",
-  "Tatum o27.5 points, Giannis under 11.5 rebounds, Jokic over 9.5 assists",
-  "Mahomes 2.5+ passing TDs and Kelce over 65.5 receiving yards",
+const SPORTS = [
+  { key: "soccer", emoji: "⚽", label: "Soccer" },
+  { key: "football", emoji: "🏈", label: "Football" },
+  { key: "basketball", emoji: "🏀", label: "Basketball" },
+  { key: "other", emoji: "✨", label: "Other" },
 ];
+
+// Brand logo per sport (distinct from the selector's "Other" sparkle).
+const LOGO = { soccer: "⚽", football: "🏈", basketball: "🏀", other: "🎯" };
+
+const DEFAULT_PLACEHOLDER =
+  'Paste your parlay, e.g. "LeBron over 25.5 pts + Curry over 4.5 threes"';
 
 const STATUS_LINES = [
   "Parsing your parlay…",
@@ -23,6 +30,8 @@ function gaugeColor(v) {
 
 export default function App() {
   const [parlay, setParlay] = useState("");
+  const [sport, setSport] = useState("other");
+  const [suggestion, setSuggestion] = useState(null);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
@@ -36,6 +45,22 @@ export default function App() {
       .then(setHealth)
       .catch(() => setHealth(null));
   }, []);
+
+  // Theme the page + fetch a fresh ghost suggestion whenever the sport changes.
+  useEffect(() => {
+    document.documentElement.dataset.sport = sport;
+    let cancelled = false;
+    setSuggestion(null);
+    fetch(`/api/suggest?sport=${encodeURIComponent(sport)}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (!cancelled && d && d.suggestion) setSuggestion(d.suggestion);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [sport]);
 
   // Cycle the analyzing status line while a request is in flight.
   useEffect(() => {
@@ -66,7 +91,7 @@ export default function App() {
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ parlay: input }),
+        body: JSON.stringify({ parlay: input, sport }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Analysis failed");
@@ -78,14 +103,27 @@ export default function App() {
     }
   }
 
+  function onTextareaKeyDown(e) {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      analyze();
+      return;
+    }
+    // Tab accepts the ghost suggestion only when the field is empty.
+    if (e.key === "Tab" && !e.shiftKey && parlay === "" && suggestion) {
+      e.preventDefault();
+      setParlay(suggestion);
+    }
+  }
+
   const overallConf = result?.overall?.overallConfidence ?? 0;
   const showEmpty = !result && !error && !loading;
+  const showGhost = parlay === "" && Boolean(suggestion);
 
   return (
     <div className="app">
       <header className="topbar">
         <div className="brand">
-          <div className="logo" aria-hidden="true">🎯</div>
+          <div className="logo" aria-hidden="true">{LOGO[sport] || "🎯"}</div>
           <div>
             <h1>
               Parlay<span>IQ</span>
@@ -111,31 +149,32 @@ export default function App() {
         <label htmlFor="parlay-input" className="sr-only">
           Parlay to analyze
         </label>
-        <textarea
-          id="parlay-input"
-          ref={textareaRef}
-          value={parlay}
-          onChange={(e) => setParlay(e.target.value)}
-          placeholder='Paste your parlay, e.g. "LeBron over 25.5 pts + Curry over 4.5 threes"'
-          onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") analyze();
-          }}
-        />
+        <div className="composer-input">
+          <textarea
+            id="parlay-input"
+            ref={textareaRef}
+            value={parlay}
+            onChange={(e) => setParlay(e.target.value)}
+            placeholder={suggestion || DEFAULT_PLACEHOLDER}
+            onKeyDown={onTextareaKeyDown}
+          />
+          {showGhost && (
+            <span className="ghost-hint" aria-hidden="true">⇥ Tab to use</span>
+          )}
+        </div>
+
         <div className="composer-row">
-          <div className="examples">
-            <span className="examples-label">Try one</span>
-            {EXAMPLES.map((ex, i) => (
+          <div className="sportbar" role="group" aria-label="Select a sport">
+            {SPORTS.map((s) => (
               <button
-                key={i}
-                className="chip"
-                onClick={() => {
-                  setParlay(ex);
-                  analyze(ex);
-                }}
-                title={ex}
-                aria-label={`Try example: ${ex}`}
+                key={s.key}
+                className={`sport-btn ${sport === s.key ? "active" : ""}`}
+                onClick={() => setSport(s.key)}
+                aria-pressed={sport === s.key}
+                title={s.label}
               >
-                {ex.length > 38 ? ex.slice(0, 38) + "…" : ex}
+                <span className="sport-emoji" aria-hidden="true">{s.emoji}</span>
+                <span className="sport-label">{s.label}</span>
               </button>
             ))}
           </div>
@@ -229,14 +268,15 @@ export default function App() {
           <div className="empty-icon" aria-hidden="true">🧮</div>
           <h3>Grade your parlay in seconds</h3>
           <p>
-            Paste any player-prop parlay and get a per-leg verdict — Sharp, Risky,
-            or Fade — plus an overall confidence score. Works instantly on mock
+            Pick a sport, then paste any parlay — player props or soccer markets
+            (anytime scorer, BTTS, totals, result) — for a per-leg Sharp / Risky /
+            Fade verdict and an overall confidence score. Works instantly on mock
             data; no API keys required.
           </p>
           <div className="empty-format">
             <span className="fmt-tag"><b>Player</b> + over/under</span>
             <span className="fmt-tag"><b>Line</b> e.g. 25.5</span>
-            <span className="fmt-tag"><b>Stat</b> pts · reb · ast</span>
+            <span className="fmt-tag"><b>Markets</b> BTTS · result</span>
             <span className="fmt-tag">join legs with <b>+</b> or <b>,</b></span>
           </div>
         </div>

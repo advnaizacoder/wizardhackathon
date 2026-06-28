@@ -28,22 +28,35 @@ function mulberry32(seed) {
 
 // Rough "typical" baselines per stat so mock lines feel plausible.
 const STAT_BASELINE = {
+  // basketball
   points: 24,
   threes: 3,
   rebounds: 8,
   assists: 6,
   steals: 1.3,
   blocks: 0.9,
+  pra: 38,
+  // football
   passing_yards: 265,
   passing_tds: 1.8,
   rushing_yards: 70,
   receiving_yards: 68,
   receptions: 5,
+  // soccer (player)
   goals: 0.6,
+  shots: 2.4,
+  shots_on_target: 1.0,
+  passes: 45,
+  tackles: 2.0,
+  // soccer (match markets)
+  total_goals: 2.7,
+  btts: 0.6,
+  result: 0.5,
+  clean_sheet: 0.4,
+  // baseball / hockey
   saves: 28,
   hits: 1.1,
   strikeouts: 7,
-  pra: 38,
   unknown: 15,
 };
 

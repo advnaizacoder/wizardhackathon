@@ -7,6 +7,7 @@ import { parseParlay } from "./services/parser.js";
 import { researchParlay } from "./services/search.js";
 import { analyzeParlay } from "./services/verdict.js";
 import { saveAnalysis, listAnalyses } from "./services/insforge.js";
+import { suggestParlay } from "./services/suggest.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -23,16 +24,17 @@ app.get("/api/health", (_req, res) => {
 app.post("/api/analyze", async (req, res) => {
   try {
     const text = (req.body?.parlay ?? "").toString();
+    const sport = (req.body?.sport ?? "auto").toString();
     if (!text.trim()) {
       return res.status(400).json({ error: "Provide a parlay in the `parlay` field." });
     }
 
-    const { legs, warnings } = parseParlay(text);
+    const { legs, warnings, sport: parsedSport } = parseParlay(text, sport);
     if (legs.length === 0) {
       return res.status(422).json({ error: "Couldn't parse any legs from that input.", warnings });
     }
 
-    const contexts = await researchParlay(legs);
+    const contexts = await researchParlay(legs, parsedSport);
     const analysis = await analyzeParlay(contexts);
 
     // Merge parsed leg metadata + research into the verdict legs for the UI.
@@ -42,6 +44,7 @@ app.post("/api/analyze", async (req, res) => {
         ...v,
         player: ctx?.leg.player,
         stat: ctx?.leg.stat,
+        market: ctx?.leg.market,
         direction: ctx?.leg.direction,
         line: ctx?.leg.line,
         rawText: ctx?.leg.rawText,
@@ -53,6 +56,7 @@ app.post("/api/analyze", async (req, res) => {
 
     const response = {
       parlay: text,
+      sport: parsedSport,
       legs: legsOut,
       overall: analysis.overall,
       engine: analysis.engine,
@@ -73,6 +77,18 @@ app.post("/api/analyze", async (req, res) => {
   } catch (err) {
     console.error("[/api/analyze] error:", err);
     res.status(500).json({ error: "Analysis failed.", detail: err.message });
+  }
+});
+
+// --- Ghost-bet suggestion (hybrid live + curated, cached) ---
+app.get("/api/suggest", async (req, res) => {
+  try {
+    const out = await suggestParlay(req.query.sport);
+    res.json(out);
+  } catch (err) {
+    // Never fail the UI — fall back to a safe curated default.
+    console.warn("[/api/suggest] error:", err.message);
+    res.json({ suggestion: "LeBron over 25.5 pts + Curry over 4.5 threes", source: "curated" });
   }
 });
 

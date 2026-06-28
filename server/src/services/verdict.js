@@ -48,13 +48,55 @@ Return STRICT JSON ONLY matching this schema:
 }
 No markdown, no prose outside the JSON.`;
 
+// Binary soccer markets carry no line/stat number (direction: "yes").
+const WORD_MARKETS = new Set(["btts", "result", "clean_sheet"]);
+const isWordMarket = (leg) => WORD_MARKETS.has(leg.market);
+
+/** Human phrase for a soccer market leg (avoids "OVER null btts" gibberish). */
+function describeMarket(leg) {
+  switch (leg.market) {
+    case "btts":
+      return "Both Teams To Score — Yes";
+    case "clean_sheet":
+      return `${leg.player} to keep a clean sheet`;
+    case "result":
+      return leg.player === "Draw" ? "Match to end in a draw" : `${leg.player} to win the match`;
+    case "anytime_scorer":
+      return `${leg.player} to score anytime (goals over ${leg.line})`;
+    case "total_goals":
+      return `Match total goals ${leg.direction === "under" ? "UNDER" : "OVER"} ${
+        leg.line != null ? leg.line : "(no line given)"
+      }`;
+    default:
+      return null;
+  }
+}
+
 function legContextBlock(ctx) {
   const s = ctx.stats;
+  const leg = ctx.leg;
   const games = s.recentGames.map((g) => `${g.value} vs ${g.opponent}`).join(", ");
-  const dir = ctx.leg.direction === "under" ? "UNDER" : "OVER";
-  const lineStr = ctx.leg.line != null ? ctx.leg.line : "(no line given)";
+
+  // Binary market: no meaningful per-stat line/log — describe it in words.
+  if (isWordMarket(leg)) {
+    return [
+      `Leg ${leg.id}: ${describeMarket(leg)} [binary match market, no over/under line]`,
+      ctx.notes.length ? `  Notes: ${ctx.notes.join(" | ")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  // Lined markets (total_goals, anytime_scorer) and player props share the format.
+  const header =
+    leg.market === "total_goals" || leg.market === "anytime_scorer"
+      ? `Leg ${leg.id}: ${describeMarket(leg)}`
+      : `Leg ${leg.id}: ${leg.player} ${leg.direction === "under" ? "UNDER" : "OVER"} ${
+          leg.line != null ? leg.line : "(no line given)"
+        } ${leg.stat}`;
+
   return [
-    `Leg ${ctx.leg.id}: ${ctx.leg.player} ${dir} ${lineStr} ${ctx.leg.stat}`,
+    header,
     `  Last 5: ${games}`,
     `  Season avg: ${s.seasonAvg}, Last-3 avg: ${s.last3Avg}, Hit rate (>=line) last 5: ${s.hitRateLast5 ?? "n/a"}`,
     `  Injury: ${s.injury.status} — ${s.injury.note}`,
@@ -92,13 +134,21 @@ function deterministicLeg(ctx) {
   const confidence = probabilityLegHits(ctx);
   const verdict = verdictFromConfidence(confidence);
   const s = ctx.stats;
-  const dir = ctx.leg.direction === "under" ? "under" : "over";
-  const reasoning =
-    ctx.leg.line == null
-      ? `No line parsed; averaging ${s.seasonAvg} on the season with last-3 at ${s.last3Avg}.`
-      : `Recent form (L3 ${s.last3Avg}, season ${s.seasonAvg}) vs the ${ctx.leg.line} ${dir} line; ` +
-        `hit ${s.hitRateLast5 ?? "n/a"} of last 5. Injury: ${s.injury.status}.`;
-  return { id: ctx.leg.id, verdict, confidence, reasoning };
+  const leg = ctx.leg;
+  let reasoning;
+  if (isWordMarket(leg)) {
+    reasoning =
+      `${describeMarket(leg)}: a binary market with no player line — ` +
+      `graded near even on the available form and matchup signals.`;
+  } else if (leg.line == null) {
+    reasoning = `No line parsed; averaging ${s.seasonAvg} on the season with last-3 at ${s.last3Avg}.`;
+  } else {
+    const dir = leg.direction === "under" ? "under" : "over";
+    reasoning =
+      `Recent form (L3 ${s.last3Avg}, season ${s.seasonAvg}) vs the ${leg.line} ${dir} line; ` +
+      `hit ${s.hitRateLast5 ?? "n/a"} of last 5. Injury: ${s.injury.status}.`;
+  }
+  return { id: leg.id, verdict, confidence, reasoning };
 }
 
 function deterministicAnalysis(contexts) {
@@ -128,8 +178,12 @@ function combineOverall(legs, contexts) {
     `${legs.length}-leg parlay grades to ~${overallConfidence}% to cash — ${tone}. ` +
     `${sharpCount} sharp, ${fadeCount} fade. ` +
     `The math compounds against you with each leg, so trim the weakest spots.`;
+  const weakLabel = weakestCtx
+    ? describeMarket(weakestCtx.leg) ||
+      `${weakestCtx.leg.player} ${weakestCtx.leg.direction} ${weakestCtx.leg.line ?? ""} ${weakestCtx.leg.stat}`
+    : "";
   const biggestRisk = weakestCtx
-    ? `Leg ${weakest.id} (${weakestCtx.leg.player} ${weakestCtx.leg.direction} ${weakestCtx.leg.line ?? ""} ${weakestCtx.leg.stat}) at ${weakest.confidence}% is the most likely to bust.`
+    ? `Leg ${weakest.id} (${weakLabel}) at ${weakest.confidence}% is the most likely to bust.`
     : `Leg ${weakest.id} is the most likely to bust.`;
 
   return { summary, biggestRisk, overallConfidence };

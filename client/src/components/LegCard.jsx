@@ -5,7 +5,16 @@ const STAT_LABEL = {
   steals: "stl", blocks: "blk", passing_yards: "pass yds", passing_tds: "pass TD",
   rushing_yards: "rush yds", receiving_yards: "rec yds", receptions: "rec",
   goals: "goals", saves: "saves", hits: "hits", strikeouts: "K", pra: "PRA",
+  // soccer
+  shots: "shots", shots_on_target: "SoT", passes: "passes", tackles: "tkl",
+  total_goals: "goals", anytime_scorer: "goals",
   unknown: "",
+};
+
+// Binary soccer markets carry no line — show the market name, not "Over null".
+const MARKET_TEXT = {
+  btts: "Both teams to score",
+  clean_sheet: "Clean sheet",
 };
 
 const prefersReduced =
@@ -17,6 +26,15 @@ export default function LegCard({ leg, index = 0 }) {
   const statLabel = STAT_LABEL[leg.stat] ?? leg.stat;
   const dir = leg.direction === "under" ? "Under" : "Over";
   const line = leg.line;
+
+  // A binary market is one of the line-less soccer markets — keyed off the
+  // market TYPE, not line==null (a player prop with an unparsed line is still a
+  // prop and should keep its stat panel + game log).
+  const isBinaryMarket = ["btts", "result", "clean_sheet"].includes(leg.market);
+  const marketText =
+    leg.market === "result"
+      ? leg.player === "Draw" ? "Match drawn" : "To win"
+      : MARKET_TEXT[leg.market] || "Market";
 
   // recentGames arrives newest-first; render oldest → newest so it reads as a
   // left-to-right form trend, with the most recent game flagged.
@@ -59,7 +77,7 @@ export default function LegCard({ leg, index = 0 }) {
         <div className="leg-title">
           {leg.player}{" "}
           <span className="line-txt">
-            {dir} {line ?? "—"} {statLabel}
+            {isBinaryMarket ? marketText : `${dir} ${line ?? "—"} ${statLabel}`}
           </span>
         </div>
         <span className={`badge ${v}`}>
@@ -69,22 +87,24 @@ export default function LegCard({ leg, index = 0 }) {
 
       <p className="leg-reason">{leg.reasoning}</p>
 
-      <div className="statline">
-        <span className="stat-pill">
-          Season <b>{leg.stats?.seasonAvg ?? "—"}</b>
-        </span>
-        <span className="stat-pill">
-          Last 3 <b>{leg.stats?.last3Avg ?? "—"}</b>
-        </span>
-        <span className="stat-pill">
-          Hit rate <b>{hitRateLabel}</b>
-        </span>
-        <span className="stat-pill">
-          Injury <b>{leg.stats?.injury?.status ?? "—"}</b>
-        </span>
-      </div>
+      {!isBinaryMarket && (
+        <div className="statline">
+          <span className="stat-pill">
+            Season <b>{leg.stats?.seasonAvg ?? "—"}</b>
+          </span>
+          <span className="stat-pill">
+            Last 3 <b>{leg.stats?.last3Avg ?? "—"}</b>
+          </span>
+          <span className="stat-pill">
+            Hit rate <b>{hitRateLabel}</b>
+          </span>
+          <span className="stat-pill">
+            Injury <b>{leg.stats?.injury?.status ?? "—"}</b>
+          </span>
+        </div>
+      )}
 
-      {games.length > 0 && (
+      {!isBinaryMarket && games.length > 0 && (
         <div className="gamelog" role="img" aria-label={gamelogLabel}>
           <div className="gl-chart">
             {line != null && maxVal > 0 && (
