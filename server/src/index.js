@@ -1,0 +1,109 @@
+import express from "express";
+import cors from "cors";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { config, integrationStatus } from "./config.js";
+import { parseParlay } from "./services/parser.js";
+import { researchParlay } from "./services/search.js";
+import { analyzeParlay } from "./services/verdict.js";
+import { saveAnalysis, listAnalyses } from "./services/insforge.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const app = express();
+
+app.use(cors({ origin: config.clientOrigin === "*" ? true : config.clientOrigin }));
+app.use(express.json({ limit: "256kb" }));
+
+// --- Health / integration status (drives the "MOCK MODE" banner) ---
+app.get("/api/health", (_req, res) => {
+  res.json({ ok: true, integrations: integrationStatus() });
+});
+
+// --- Core: analyze a parlay ---
+app.post("/api/analyze", async (req, res) => {
+  try {
+    const text = (req.body?.parlay ?? "").toString();
+    if (!text.trim()) {
+      return res.status(400).json({ error: "Provide a parlay in the `parlay` field." });
+    }
+
+    const { legs, warnings } = parseParlay(text);
+    if (legs.length === 0) {
+      return res.status(422).json({ error: "Couldn't parse any legs from that input.", warnings });
+    }
+
+    const contexts = await researchParlay(legs);
+    const analysis = await analyzeParlay(contexts);
+
+    // Merge parsed leg metadata + research into the verdict legs for the UI.
+    const legsOut = analysis.legs.map((v) => {
+      const ctx = contexts.find((c) => c.leg.id === v.id);
+      return {
+        ...v,
+        player: ctx?.leg.player,
+        stat: ctx?.leg.stat,
+        direction: ctx?.leg.direction,
+        line: ctx?.leg.line,
+        rawText: ctx?.leg.rawText,
+        stats: ctx?.stats,
+        sources: ctx?.sources ?? [],
+        providers: ctx?.providers,
+      };
+    });
+
+    const response = {
+      parlay: text,
+      legs: legsOut,
+      overall: analysis.overall,
+      engine: analysis.engine,
+      integrations: integrationStatus(),
+      warnings,
+      analyzedAt: new Date().toISOString(),
+    };
+
+    // Persist (InsForge DB or memory) — non-blocking for the response.
+    saveAnalysis({
+      parlay: text,
+      overallConfidence: analysis.overall.overallConfidence,
+      legCount: legsOut.length,
+      engine: analysis.engine,
+    }).catch(() => {});
+
+    res.json(response);
+  } catch (err) {
+    console.error("[/api/analyze] error:", err);
+    res.status(500).json({ error: "Analysis failed.", detail: err.message });
+  }
+});
+
+// --- History ---
+app.get("/api/history", async (_req, res) => {
+  try {
+    res.json({ history: await listAnalyses(20) });
+  } catch (err) {
+    res.status(500).json({ error: "Couldn't load history.", detail: err.message });
+  }
+});
+
+// --- Serve built frontend in production (single-service Replit deploy) ---
+const clientDist = path.resolve(__dirname, "../../client/dist");
+app.use(express.static(clientDist));
+app.get("*", (req, res, next) => {
+  if (req.path.startsWith("/api/")) return next();
+  res.sendFile(path.join(clientDist, "index.html"), (err) => {
+    if (err) next();
+  });
+});
+
+app.listen(config.port, () => {
+  const s = integrationStatus();
+  console.log(`\n  Parlay IQ API → http://localhost:${config.port}`);
+  console.log(
+    `  Integrations: youcom=${s.youcom} tavily=${s.tavily} insforge=${s.insforge} llm=${s.llm}`
+  );
+  if (Object.values(s).every((v) => v === "mock")) {
+    console.log("  ⚡ Running in full MOCK MODE — add API keys to .env to go live.\n");
+  } else {
+    console.log("");
+  }
+});
