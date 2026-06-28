@@ -13,7 +13,7 @@ plain-English summary.
 - **Frontend:** React + Vite, dark ESPN-style UI
 - **Backend:** Node / Express
 - **Data:** You.com Smart Search (stats/form) + Tavily (injury reports)
-- **AI + DB:** InsForge model gateway + database (OpenAI as a direct LLM fallback)
+- **AI + DB:** InsForge model gateway + database (Claude as a direct LLM fallback)
 - **Deploy:** Replit
 
 ## Quick start
@@ -30,9 +30,10 @@ Open **http://localhost:5173**.
 
 1. **Parse** — freeform parlay text → structured legs (player, stat, over/under, line).
 2. **Research** — per leg: You.com pulls recent form/matchup, Tavily pulls injury status.
-3. **Analyze** — context goes to the LLM (via OpenAI or the InsForge gateway), which
-   returns a strict-JSON verdict + confidence per leg. Output is validated; any
-   malformed field falls back to a deterministic analyzer.
+3. **Analyze** — context goes to the LLM (Claude Sonnet 4.6 via the InsForge model
+   gateway, with direct Anthropic as a fallback), which returns a strict-JSON
+   verdict + confidence per leg. Output is validated; any malformed field falls
+   back to a deterministic analyzer.
 4. **Score** — leg probabilities multiply into an overall "to cash" percentage,
    since a parlay only wins if every leg hits.
 
@@ -52,9 +53,13 @@ Copy `.env.example` → `.env` and fill in what you have. All are optional.
 | `TAVILY_API_KEY` | Injury reports / news | mock injuries |
 | `INSFORGE_API_KEY` | LLM gateway + DB auth | mock analysis / memory history |
 | `INSFORGE_DB_URL` | Analysis history store | in-memory history |
-| `OPENAI_API_KEY` | Direct LLM fallback | deterministic analyzer |
+| `ANTHROPIC_API_KEY` | Direct LLM fallback | deterministic analyzer |
 
-LLM priority: `OPENAI_API_KEY` → InsForge gateway → deterministic mock.
+LLM priority: InsForge gateway (`INSFORGE_API_KEY`) → direct Claude (`ANTHROPIC_API_KEY`) → deterministic mock.
+
+InsForge keys also enable Postgres history (table `parlay_analyses`, auto-created on
+first write). The API base URL is auto-derived from `INSFORGE_DB_URL`; the gateway
+model is set via `INSFORGE_MODEL` (OpenRouter-style slug, e.g. `anthropic/claude-sonnet-4.6`).
 
 ## API
 

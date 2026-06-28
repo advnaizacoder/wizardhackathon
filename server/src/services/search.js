@@ -34,27 +34,31 @@ function timeout(ms) {
   return new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms));
 }
 
-async function youcomSearch(query) {
-  // You.com Smart Search API. Endpoint/shape per their docs; tolerant parsing.
+async function youcomSearch(query, { freshness = "month", count = 5 } = {}) {
+  // You.com Search API: GET https://ydc-index.io/v1/search  (X-API-Key header).
+  // Returns { results: { web: [{url,title,description,snippets[]}], news: [...] } }.
+  const url =
+    `https://ydc-index.io/v1/search?query=${encodeURIComponent(query)}` +
+    `&count=${count}&freshness=${freshness}`;
   const res = await Promise.race([
-    fetch("https://chat-api.you.com/smart", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-API-Key": config.keys.youcom,
-      },
-      body: JSON.stringify({ query }),
-    }),
+    fetch(url, { headers: { "X-API-Key": config.keys.youcom } }),
     timeout(12000),
   ]);
   if (!res.ok) throw new Error(`You.com ${res.status}`);
   const data = await res.json();
-  const answer = data.answer || data.result || "";
-  const cites = (data.search_results || data.citations || []).slice(0, 5).map((c) => ({
-    title: c.title || c.name || "",
-    url: c.url || c.link || "",
-    snippet: c.snippet || c.description || "",
+  const web = data.results?.web ?? [];
+  const news = data.results?.news ?? [];
+  const cites = [...web, ...news].slice(0, 5).map((c) => ({
+    title: c.title || "",
+    url: c.url || "",
+    snippet: (c.snippets && c.snippets[0]) || c.description || "",
   }));
+  // Build a short synthesized "answer" from the top snippets for the LLM.
+  const answer = cites
+    .map((c) => c.snippet)
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(" ");
   return { answer, citations: cites };
 }
 

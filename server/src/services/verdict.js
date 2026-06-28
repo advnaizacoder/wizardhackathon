@@ -3,8 +3,8 @@
  *
  * Produces a strict, validated verdict object per leg and an overall confidence
  * score for the parlay. Three execution paths, in priority order:
- *   1. OpenAI directly (OPENAI_API_KEY)
- *   2. InsForge model gateway (INSFORGE_API_KEY)
+ *   1. InsForge model gateway (INSFORGE_API_KEY) — primary; Claude via OpenRouter
+ *   2. Claude directly (ANTHROPIC_API_KEY) — fallback if the gateway is down
  *   3. Deterministic mock analyzer (no keys) — computes verdicts from mock stats
  *
  * All three return the SAME schema. The LLM output is validated and, on any
@@ -137,6 +137,31 @@ function combineOverall(legs, contexts) {
 
 /* ---------------- LLM path + validation ---------------- */
 
+/**
+ * Tolerantly extract a JSON object from a model response that may be wrapped in
+ * ```json fences or surrounded by prose. Returns the parsed object or null.
+ */
+function extractJson(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  // Strip code fences.
+  let s = raw.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+  try {
+    return JSON.parse(s);
+  } catch {
+    // Fall back to the outermost {...} span.
+    const first = s.indexOf("{");
+    const last = s.lastIndexOf("}");
+    if (first !== -1 && last > first) {
+      try {
+        return JSON.parse(s.slice(first, last + 1));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
 function validateLegs(parsed, contexts) {
   if (!parsed || !Array.isArray(parsed.legs)) return null;
   const byId = new Map(parsed.legs.map((l) => [Number(l.id), l]));
@@ -159,30 +184,30 @@ function validateLegs(parsed, contexts) {
   return legs;
 }
 
-async function callOpenAI(userPrompt) {
-  if (!has("openai")) return null;
+async function callClaude(userPrompt) {
+  if (!has("anthropic")) return null;
   try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${config.keys.openai}`,
+        "x-api-key": config.keys.anthropic,
+        "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
         model: config.llmModel,
-        temperature: 0.4,
-        response_format: { type: "json_object" },
+        max_tokens: 1024,
+        system: SYSTEM_PROMPT,
         messages: [
-          { role: "system", content: SYSTEM_PROMPT },
           { role: "user", content: userPrompt },
         ],
       }),
     });
-    if (!res.ok) throw new Error(`OpenAI ${res.status}`);
+    if (!res.ok) throw new Error(`Claude ${res.status}`);
     const data = await res.json();
-    return data.choices?.[0]?.message?.content ?? null;
+    return data.content?.[0]?.text ?? null;
   } catch (e) {
-    console.warn("[verdict] OpenAI failed, falling back:", e.message);
+    console.warn("[verdict] Claude failed, falling back:", e.message);
     return null;
   }
 }
@@ -199,25 +224,21 @@ export async function analyzeParlay(contexts) {
   let engine = "mock";
   let raw = null;
 
-  if (has("openai")) {
-    raw = await callOpenAI(userPrompt);
-    if (raw) engine = "openai";
-  }
-  if (!raw && has("insforge")) {
+  // Priority: InsForge model gateway (sponsor + funded) → direct Claude → mock.
+  if (has("insforge")) {
     raw = await insforgeChat([
       { role: "system", content: SYSTEM_PROMPT },
       { role: "user", content: userPrompt },
     ]);
     if (raw) engine = "insforge";
   }
+  if (!raw && has("anthropic")) {
+    raw = await callClaude(userPrompt);
+    if (raw) engine = "claude";
+  }
 
   if (raw) {
-    let parsed = null;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      parsed = null;
-    }
+    const parsed = extractJson(raw);
     const legs = validateLegs(parsed, contexts);
     if (legs) {
       const overall = combineOverall(legs, contexts);

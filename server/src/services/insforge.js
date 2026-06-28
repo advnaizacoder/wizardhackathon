@@ -1,60 +1,125 @@
 /**
- * InsForge integration: model gateway (LLM calls) + database (analysis history).
+ * InsForge integration: model gateway (LLM) + Postgres database (history).
  *
- * Both are optional. With no INSFORGE_API_KEY the gateway is skipped; with no
- * INSFORGE_DB_URL history is kept in an in-memory array so the History endpoint
- * still works during a demo.
+ * Model gateway: POST {apiUrl}/api/ai/chat/completion  (OpenAI-compatible,
+ *   routed through OpenRouter). Auth: Bearer <INSFORGE_API_KEY>.
+ *   Models use OpenRouter slugs, e.g. "anthropic/claude-sonnet-4.6".
+ *   Response shape: { text, tool_calls?, metadata }.
+ *
+ * Database: native Postgres via the `pg` pool using INSFORGE_DB_URL. We lazily
+ *   create the analyses table on first write. Falls back to in-memory if the DB
+ *   is unreachable so the History endpoint always works.
  */
+import pg from "pg";
 import { config, has } from "../config.js";
 
 const memoryHistory = [];
 
+/* ----------------------------- Model gateway ----------------------------- */
+
 /**
- * Call an LLM through the InsForge model gateway.
- * Returns the raw assistant message string, or null if not configured/failed.
+ * Call the InsForge model gateway. `messages` is an OpenAI-style array.
+ * Returns the assistant text string, or null if unconfigured/failed.
  */
-export async function insforgeChat(messages, { json = true } = {}) {
-  if (!has("insforge")) return null;
+export async function insforgeChat(messages, { temperature = 0.4, maxTokens = 1024 } = {}) {
+  if (!has("insforge") || !config.insforgeApiUrl) return null;
   try {
-    const res = await fetch("https://api.insforge.dev/v1/chat/completions", {
+    const res = await fetch(`${config.insforgeApiUrl}/api/ai/chat/completion`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${config.keys.insforge}`,
       },
       body: JSON.stringify({
-        model: config.llmModel,
+        model: config.insforgeModel,
         messages,
-        temperature: 0.4,
-        ...(json ? { response_format: { type: "json_object" } } : {}),
+        temperature,
+        maxTokens,
       }),
     });
-    if (!res.ok) throw new Error(`InsForge gateway ${res.status}`);
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(`InsForge gateway ${res.status} ${body.slice(0, 160)}`);
+    }
     const data = await res.json();
-    return data.choices?.[0]?.message?.content ?? null;
+    // InsForge returns { text, ... }; tolerate OpenAI-style too.
+    return data.text ?? data.choices?.[0]?.message?.content ?? null;
   } catch (e) {
     console.warn("[insforge] chat failed, falling back:", e.message);
     return null;
   }
 }
 
-/** Persist one analysis. Uses InsForge DB if configured, else memory. */
+/* ------------------------------- Database -------------------------------- */
+
+let pool = null;
+let tableReady = false;
+let ensurePromise = null; // single-flight guard against concurrent CREATE TABLE
+
+function getPool() {
+  if (!config.keys.insforgeDbUrl) return null;
+  if (!pool) {
+    // Strip sslmode from the URL (we pass an explicit ssl object) to silence
+    // the pg sslmode deprecation warning.
+    const connectionString = config.keys.insforgeDbUrl.replace(/[?&]sslmode=[^&]*/i, "");
+    pool = new pg.Pool({
+      connectionString,
+      ssl: { rejectUnauthorized: false },
+      max: 3,
+      connectionTimeoutMillis: 6000,
+      idleTimeoutMillis: 10000,
+    });
+    pool.on("error", (e) => console.warn("[insforge] pg pool error:", e.message));
+  }
+  return pool;
+}
+
+// Single-flight: even if save + list race, only ONE CREATE TABLE ever runs,
+// avoiding the Postgres pg_type unique-violation under concurrent DDL.
+function ensureTable(client) {
+  if (tableReady) return Promise.resolve();
+  if (!ensurePromise) {
+    ensurePromise = client
+      .query(`
+        CREATE TABLE IF NOT EXISTS parlay_analyses (
+          id            BIGSERIAL PRIMARY KEY,
+          parlay        TEXT NOT NULL,
+          overall_conf  INTEGER,
+          leg_count     INTEGER,
+          engine        TEXT,
+          created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+      `)
+      .then(() => {
+        tableReady = true;
+      })
+      .catch((e) => {
+        ensurePromise = null; // allow a retry on next call
+        throw e;
+      });
+  }
+  return ensurePromise;
+}
+
+/** Persist one analysis. Uses InsForge Postgres if reachable, else memory. */
 export async function saveAnalysis(record) {
   const row = { ...record, createdAt: new Date().toISOString() };
-  if (has("insforge") && config.keys.insforgeDbUrl) {
+  const p = getPool();
+  if (p) {
+    let client;
     try {
-      const res = await fetch(`${config.keys.insforgeDbUrl.replace(/\/$/, "")}/analyses`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${config.keys.insforge}`,
-        },
-        body: JSON.stringify(row),
-      });
-      if (!res.ok) throw new Error(`InsForge DB ${res.status}`);
-      return { stored: "insforge" };
+      client = await p.connect();
+      await ensureTable(client);
+      await client.query(
+        `INSERT INTO parlay_analyses (parlay, overall_conf, leg_count, engine)
+         VALUES ($1, $2, $3, $4)`,
+        [record.parlay, record.overallConfidence ?? null, record.legCount ?? null, record.engine ?? null]
+      );
+      return { stored: "insforge-postgres" };
     } catch (e) {
       console.warn("[insforge] save failed, using memory:", e.message);
+    } finally {
+      client?.release();
     }
   }
   memoryHistory.unshift(row);
@@ -63,15 +128,23 @@ export async function saveAnalysis(record) {
 }
 
 export async function listAnalyses(limit = 20) {
-  if (has("insforge") && config.keys.insforgeDbUrl) {
+  const p = getPool();
+  if (p) {
+    let client;
     try {
-      const res = await fetch(
-        `${config.keys.insforgeDbUrl.replace(/\/$/, "")}/analyses?limit=${limit}`,
-        { headers: { Authorization: `Bearer ${config.keys.insforge}` } }
+      client = await p.connect();
+      await ensureTable(client);
+      const { rows } = await client.query(
+        `SELECT id, parlay, overall_conf AS "overallConfidence",
+                leg_count AS "legCount", engine, created_at AS "createdAt"
+           FROM parlay_analyses ORDER BY created_at DESC LIMIT $1`,
+        [limit]
       );
-      if (res.ok) return await res.json();
+      return rows;
     } catch (e) {
       console.warn("[insforge] list failed, using memory:", e.message);
+    } finally {
+      client?.release();
     }
   }
   return memoryHistory.slice(0, limit);
