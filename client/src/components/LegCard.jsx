@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 const STAT_LABEL = {
   points: "pts", threes: "3PM", rebounds: "reb", assists: "ast",
   steals: "stl", blocks: "blk", passing_yards: "pass yds", passing_tds: "pass TD",
@@ -6,15 +8,53 @@ const STAT_LABEL = {
   unknown: "",
 };
 
-export default function LegCard({ leg }) {
+const prefersReduced =
+  typeof window !== "undefined" &&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+export default function LegCard({ leg, index = 0 }) {
   const v = leg.verdict;
   const statLabel = STAT_LABEL[leg.stat] ?? leg.stat;
   const dir = leg.direction === "under" ? "Under" : "Over";
-  const games = leg.stats?.recentGames ?? [];
   const line = leg.line;
 
+  // recentGames arrives newest-first; render oldest → newest so it reads as a
+  // left-to-right form trend, with the most recent game flagged.
+  const games = [...(leg.stats?.recentGames ?? [])].reverse();
+  const maxVal = Math.max(...games.map((g) => g.value), line ?? 0, 1);
+
+  // Direction-aware "did this game beat the bet" — keeps the hit-rate pill and
+  // the bar colors telling the SAME story for under legs (mock hitRateLast5 is
+  // computed over-only, so we recompute client-side when a line is present).
+  const hitOf = (val) =>
+    line == null ? null : leg.direction === "under" ? val <= line : val >= line;
+  const hitCount = line == null ? null : games.filter((g) => hitOf(g.value)).length;
+  const hitRateLabel =
+    hitCount == null ? leg.stats?.hitRateLast5 ?? "—" : `${hitCount}/${games.length}`;
+
+  // Confidence bar fills from 0 on mount.
+  const [barW, setBarW] = useState(prefersReduced ? leg.confidence : 0);
+  useEffect(() => {
+    if (prefersReduced) return;
+    const id = requestAnimationFrame(() => setBarW(leg.confidence));
+    return () => cancelAnimationFrame(id);
+  }, [leg.confidence]);
+
+  const gamelogLabel =
+    games.length > 0
+      ? `Last ${games.length} games for ${leg.player}` +
+        (line != null ? `, target ${dir.toLowerCase()} ${line} ${statLabel}` : "") +
+        ": " +
+        games
+          .map((g) => {
+            const h = hitOf(g.value);
+            return `${g.value} vs ${g.opponent}${h == null ? "" : h ? " (hit)" : " (miss)"}`;
+          })
+          .join(", ")
+      : "";
+
   return (
-    <div className={`leg ${v}`}>
+    <article className={`leg ${v}`} style={{ "--i": index }}>
       <div className="leg-head">
         <div className="leg-title">
           {leg.player}{" "}
@@ -37,7 +77,7 @@ export default function LegCard({ leg }) {
           Last 3 <b>{leg.stats?.last3Avg ?? "—"}</b>
         </span>
         <span className="stat-pill">
-          Hit rate <b>{leg.stats?.hitRateLast5 ?? "—"}</b>
+          Hit rate <b>{hitRateLabel}</b>
         </span>
         <span className="stat-pill">
           Injury <b>{leg.stats?.injury?.status ?? "—"}</b>
@@ -45,28 +85,49 @@ export default function LegCard({ leg }) {
       </div>
 
       {games.length > 0 && (
-        <div className="games">
-          {games.map((g, i) => {
-            const hit = line != null && (leg.direction === "under" ? g.value <= line : g.value >= line);
-            return (
-              <span
-                key={i}
-                className={`game-dot ${line == null ? "" : hit ? "hit" : "miss"}`}
-                title={`${g.value} vs ${g.opponent}, ${g.daysAgo}d ago`}
-              >
-                {g.value} {g.opponent}
-              </span>
-            );
-          })}
+        <div className="gamelog" role="img" aria-label={gamelogLabel}>
+          <div className="gl-chart">
+            {line != null && maxVal > 0 && (
+              <div
+                className="gl-line"
+                data-line={line}
+                style={{ bottom: `${Math.min(100, (line / maxVal) * 100)}%` }}
+              />
+            )}
+            {games.map((g, i) => {
+              const h = hitOf(g.value);
+              const isLatest = i === games.length - 1;
+              const cls = h == null ? "" : h ? "hit" : "miss";
+              return (
+                <div
+                  key={i}
+                  className={`gl-bar ${cls} ${isLatest ? "latest" : ""}`}
+                  title={`${g.value} vs ${g.opponent} · ${g.daysAgo}d ago${
+                    h == null ? "" : h ? " · hit" : " · miss"
+                  }`}
+                >
+                  <span
+                    className="gl-fill"
+                    style={{ height: `${Math.max(6, (g.value / maxVal) * 100)}%` }}
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <div className="gl-labels" aria-hidden="true">
+            {games.map((g, i) => (
+              <span key={i} className="gl-val">{g.value}</span>
+            ))}
+          </div>
         </div>
       )}
 
-      <div className={`conf-bar ${v}`}>
-        <span style={{ width: `${leg.confidence}%` }} />
-      </div>
-      <div className="conf-row">
+      <div className="conf-head">
         <span>Leg hit probability</span>
-        <span>{leg.confidence}%</span>
+        <span className="conf-pct">{leg.confidence}%</span>
+      </div>
+      <div className={`conf-bar ${v}`}>
+        <span style={{ width: `${barW}%` }} />
       </div>
 
       {leg.sources?.length > 0 && (
@@ -88,6 +149,6 @@ export default function LegCard({ leg }) {
           </ul>
         </details>
       )}
-    </div>
+    </article>
   );
 }
