@@ -34,6 +34,7 @@ const STAT_ALIASES = [
   { key: "rushing_yards", forms: ["rushing yards", "rush yards", "rush yds", "rushing yds"] },
   { key: "receiving_yards", forms: ["receiving yards", "rec yards", "rec yds", "receiving yds"] },
   { key: "receptions", forms: ["receptions", "reception", "recs", "rec", "catches"] },
+  { key: "wins", forms: ["wins", "win", "victories"] },
   // --- soccer ---
   { key: "shots_on_target", forms: ["shots on target", "shot on target", "sot", "shots on goal"] },
   { key: "shots", forms: ["shots", "shot"] },
@@ -73,15 +74,31 @@ function detectDirection(text) {
 }
 
 function detectLine(text) {
-  const m = text.match(/(\d+(?:\.\d+)?)/);
-  return m ? Number(m[1]) : null;
+  // Prefer the number tied to a direction word, so a digit baked into a team
+  // name ("49ers") is never mistaken for the line ("49ers over 11.5" -> 11.5).
+  let m =
+    text.match(
+      /\b(?:over|under|more than|greater than|less than|fewer than|at least|below)\s+(\d+(?:\.\d+)?)/i
+    ) ||
+    text.match(/\b[ou]\s*(\d+(?:\.\d+)?)/i) ||
+    text.match(/(\d+(?:\.\d+)?)\s*\+/); // "2.5+" / "1+"
+  if (m) return Number(m[1]);
+  // Betting lines are almost always x.5 — grab a decimal if present.
+  m = text.match(/\d+\.\d+/);
+  if (m) return Number(m[0]);
+  // Else the LAST standalone number (avoids leading team-name digits).
+  const nums = text.match(/\d+(?:\.\d+)?/g);
+  return nums ? Number(nums[nums.length - 1]) : null;
 }
 
 function stripToName(text, statForm) {
   let t = text;
   t = t.replace(/\b(over|under|more than|greater than|less than|fewer than|at least|below|anytime|to score|goalscorer|scorer|to win|win|moneyline|ml|both teams to score|btts|clean sheet|draw)\b/gi, " ");
   t = t.replace(/\bo\s*(?=\d)|\bu\s*(?=\d)/gi, " ");
-  t = t.replace(/\d+(?:\.\d+)?\s*\+?/g, " ");
+  // Strip betting-line numbers but KEEP digits fused into a name token
+  // ("49ers"/"76ers"): remove decimals + "2+" + standalone integers only.
+  t = t.replace(/\b\d+\.\d+\+?/g, " "); // decimal lines (11.5, 2.5+)
+  t = t.replace(/(?<![\w.])\d+\+?(?![\w])/g, " "); // standalone ints / "2+"
   if (statForm) t = t.replace(new RegExp(statForm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig"), " ");
   for (const { forms } of STAT_ALIASES) {
     for (const f of forms) t = t.replace(new RegExp(`\\b${f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "ig"), " ");
@@ -96,14 +113,14 @@ function stripToName(text, statForm) {
 function detectMarket(chunk) {
   const lower = chunk.toLowerCase();
 
-  // Both teams to score
+  // Both teams to score (qualitative market — no per-player stat line)
   if (/\b(both teams to score|btts|gg)\b/.test(lower)) {
-    return { market: "btts", player: "Both Teams To Score", stat: "btts", direction: "yes", line: null };
+    return { market: "btts", player: "Both Teams To Score", stat: null, direction: "yes", line: null };
   }
   // Clean sheet
   if (/\bclean sheet\b/.test(lower)) {
     const team = stripToName(chunk, null) || "Team";
-    return { market: "clean_sheet", player: team, stat: "clean_sheet", direction: "yes", line: null };
+    return { market: "clean_sheet", player: team, stat: null, direction: "yes", line: null };
   }
   // Anytime goalscorer / to score  -> player goals over 0.5
   if (/\b(anytime (goalscorer|scorer)|to score|goalscorer)\b/.test(lower)) {
@@ -113,10 +130,10 @@ function detectMarket(chunk) {
   // Match result / moneyline / draw
   if (/\b(to win|moneyline|\bml\b|draw)\b/.test(lower)) {
     if (/\bdraw\b/.test(lower)) {
-      return { market: "result", player: "Draw", stat: "result", direction: "yes", line: null };
+      return { market: "result", player: "Draw", stat: null, direction: "yes", line: null };
     }
     const team = stripToName(chunk, null) || "Team";
-    return { market: "result", player: team, stat: "result", direction: "yes", line: null };
+    return { market: "result", player: team, stat: null, direction: "yes", line: null };
   }
   return null;
 }

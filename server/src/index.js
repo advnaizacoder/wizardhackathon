@@ -4,8 +4,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, integrationStatus } from "./config.js";
 import { parseParlay } from "./services/parser.js";
+import { parseWithLLM, enrichRegexLeg } from "./services/llmParser.js";
 import { researchParlay } from "./services/search.js";
 import { analyzeParlay } from "./services/verdict.js";
+import { resolveMedia } from "./services/media.js";
 import { saveAnalysis, listAnalyses } from "./services/insforge.js";
 import { suggestParlay } from "./services/suggest.js";
 
@@ -29,26 +31,60 @@ app.post("/api/analyze", async (req, res) => {
       return res.status(400).json({ error: "Provide a parlay in the `parlay` field." });
     }
 
-    const { legs, warnings, sport: parsedSport } = parseParlay(text, sport);
+    // Parse: LLM-first (handles sloppy/any-bet-type input), regex fallback.
+    let parsed = await parseWithLLM(text, sport);
+    let parserUsed = "llm";
+    if (!parsed || !parsed.legs?.length) {
+      const rx = parseParlay(text, sport);
+      parsed = { ...rx, legs: rx.legs.map(enrichRegexLeg) };
+      parserUsed = "regex";
+    }
+    const { legs, warnings, sport: parsedSport } = parsed;
     if (legs.length === 0) {
       return res.status(422).json({ error: "Couldn't parse any legs from that input.", warnings });
     }
 
-    const contexts = await researchParlay(legs, parsedSport);
+    // Research recent form + resolve entity media (photos/flags) in parallel.
+    const allEntities = legs.flatMap((l) => l.entities || []);
+    const [contexts, mediaList] = await Promise.all([
+      researchParlay(legs, parsedSport),
+      resolveMedia(allEntities),
+    ]);
+    const mediaByKey = new Map(
+      mediaList.map((m) => [`${m.type}:${(m.name || "").toLowerCase()}`, m])
+    );
+    const mediaForLeg = (leg) =>
+      (leg.entities || []).map(
+        (e) =>
+          mediaByKey.get(`${e.type}:${(e.name || "").toLowerCase()}`) || {
+            name: e.name,
+            type: e.type,
+            imageUrl: null,
+          }
+      );
+
     const analysis = await analyzeParlay(contexts);
 
     // Merge parsed leg metadata + research into the verdict legs for the UI.
     const legsOut = analysis.legs.map((v) => {
       const ctx = contexts.find((c) => c.leg.id === v.id);
+      const leg = ctx?.leg ?? {};
       return {
         ...v,
-        player: ctx?.leg.player,
-        stat: ctx?.leg.stat,
-        market: ctx?.leg.market,
-        direction: ctx?.leg.direction,
-        line: ctx?.leg.line,
-        rawText: ctx?.leg.rawText,
+        player: leg.player,
+        subject: leg.subject,
+        betType: leg.betType,
+        market: leg.market,
+        sport: leg.sport,
+        stat: leg.stat,
+        direction: leg.direction,
+        line: leg.line,
+        normalized: leg.normalized,
+        rawText: leg.rawText,
+        entities: leg.entities ?? [],
+        media: mediaForLeg(leg),
         stats: ctx?.stats,
+        dataSource: ctx?.stats?.dataSource ?? "illustrative",
         sources: ctx?.sources ?? [],
         providers: ctx?.providers,
       };
@@ -57,6 +93,7 @@ app.post("/api/analyze", async (req, res) => {
     const response = {
       parlay: text,
       sport: parsedSport,
+      parser: parserUsed,
       legs: legsOut,
       overall: analysis.overall,
       engine: analysis.engine,
@@ -115,7 +152,7 @@ app.listen(config.port, () => {
   const s = integrationStatus();
   console.log(`\n  Parlay IQ API → http://localhost:${config.port}`);
   console.log(
-    `  Integrations: youcom=${s.youcom} tavily=${s.tavily} insforge=${s.insforge} llm=${s.llm}`
+    `  Integrations: youcom=${s.youcom} tavily=${s.tavily} insforge=${s.insforge} llm=${s.llm} sportsdata=${s.sportsdata}`
   );
   if (Object.values(s).every((v) => v === "mock")) {
     console.log("  ⚡ Running in full MOCK MODE — add API keys to .env to go live.\n");

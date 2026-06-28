@@ -8,8 +8,19 @@ const STAT_LABEL = {
   // soccer
   shots: "shots", shots_on_target: "SoT", passes: "passes", tackles: "tkl",
   total_goals: "goals", anytime_scorer: "goals",
+  // team / game totals
+  wins: "wins", game_total: "total", team_total: "total",
+  // binary markets never render a stat label, but map them to "" defensively
+  btts: "", clean_sheet: "", result: "",
   unknown: "",
 };
+
+// Bet types graded on team form — no per-game stat panel / game log.
+const QUALITATIVE = new Set(["match_outcome", "future", "btts", "result", "clean_sheet"]);
+
+function monogram(label) {
+  return (label || "?").trim().charAt(0).toUpperCase() || "?";
+}
 
 // Binary soccer markets carry no line — show the market name, not "Over null".
 const MARKET_TEXT = {
@@ -27,14 +38,23 @@ export default function LegCard({ leg, index = 0 }) {
   const dir = leg.direction === "under" ? "Under" : "Over";
   const line = leg.line;
 
-  // A binary market is one of the line-less soccer markets — keyed off the
-  // market TYPE, not line==null (a player prop with an unparsed line is still a
-  // prop and should keep its stat panel + game log).
-  const isBinaryMarket = ["btts", "result", "clean_sheet"].includes(leg.market);
+  // A qualitative leg (binary soccer market OR a match_outcome/future bet) has
+  // no per-game stat line, so it hides the stat panel + game log. A player prop
+  // with an unparsed line is still a prop and keeps its panel.
+  const isBinaryMarket =
+    QUALITATIVE.has(leg.market) || QUALITATIVE.has(leg.betType);
   const marketText =
     leg.market === "result"
       ? leg.player === "Draw" ? "Match drawn" : "To win"
-      : MARKET_TEXT[leg.market] || "Market";
+      : leg.betType === "match_outcome"
+      ? "Match outcome"
+      : leg.betType === "future"
+      ? "Futures"
+      : MARKET_TEXT[leg.market] || leg.normalized || "Market";
+
+  // Entity media: prefer a resolved photo/flag, else a monogram fallback.
+  const media = (leg.media || [])[0] || null;
+  const isIllustrative = !isBinaryMarket && leg.dataSource !== "live";
 
   // recentGames arrives newest-first; render oldest → newest so it reads as a
   // left-to-right form trend, with the most recent game flagged.
@@ -74,16 +94,48 @@ export default function LegCard({ leg, index = 0 }) {
   return (
     <article className={`leg ${v}`} style={{ "--i": index }}>
       <div className="leg-head">
-        <div className="leg-title">
-          {leg.player}{" "}
-          <span className="line-txt">
-            {isBinaryMarket ? marketText : `${dir} ${line ?? "—"} ${statLabel}`}
-          </span>
+        <div className="leg-ident">
+          {media?.imageUrl ? (
+            <img
+              className={`leg-avatar ${media.type === "country" ? "flag" : ""}`}
+              src={media.imageUrl}
+              alt={`${leg.player} ${media.type}`}
+              loading="lazy"
+              onError={(e) => {
+                e.currentTarget.style.display = "none";
+              }}
+            />
+          ) : (
+            <span className="leg-avatar mono" aria-hidden="true">
+              {monogram(leg.player)}
+            </span>
+          )}
+          <div className="leg-title">
+            {leg.player}{" "}
+            <span className="line-txt">
+              {isBinaryMarket ? marketText : `${dir} ${line ?? "—"} ${statLabel}`}
+            </span>
+          </div>
         </div>
         <span className={`badge ${v}`}>
           {leg.emoji} {v}
         </span>
       </div>
+
+      {!isBinaryMarket && (
+        <div
+          className={`prov-pill ${isIllustrative ? "illustrative" : "live"}`}
+          title={
+            isIllustrative
+              ? "Illustrative placeholder numbers — not real results. Stats below and any figures cited are estimates, not verified data."
+              : "Live data from a real sports-data feed."
+          }
+        >
+          {isIllustrative
+            ? "⚠ Illustrative stats — estimates, not real results"
+            : "● Live data"}
+        </div>
+      )}
 
       <p className="leg-reason">{leg.reasoning}</p>
 

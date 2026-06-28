@@ -21,22 +21,30 @@ const memoryHistory = [];
  * Call the InsForge model gateway. `messages` is an OpenAI-style array.
  * Returns the assistant text string, or null if unconfigured/failed.
  */
-export async function insforgeChat(messages, { temperature = 0.4, maxTokens = 1024 } = {}) {
+export async function insforgeChat(
+  messages,
+  { temperature = 0.4, maxTokens = 1024, timeoutMs = 15000 } = {}
+) {
   if (!has("insforge") || !config.insforgeApiUrl) return null;
   try {
-    const res = await fetch(`${config.insforgeApiUrl}/api/ai/chat/completion`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${config.keys.insforge}`,
-      },
-      body: JSON.stringify({
-        model: config.insforgeModel,
-        messages,
-        temperature,
-        maxTokens,
+    // Bound the call so a slow/hung gateway can't stall /api/analyze — on
+    // timeout we throw, the catch returns null, and the caller falls back.
+    const res = await Promise.race([
+      fetch(`${config.insforgeApiUrl}/api/ai/chat/completion`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${config.keys.insforge}`,
+        },
+        body: JSON.stringify({
+          model: config.insforgeModel,
+          messages,
+          temperature,
+          maxTokens,
+        }),
       }),
-    });
+      new Promise((_, rej) => setTimeout(() => rej(new Error("InsForge timeout")), timeoutMs)),
+    ]);
     if (!res.ok) {
       const body = await res.text().catch(() => "");
       throw new Error(`InsForge gateway ${res.status} ${body.slice(0, 160)}`);

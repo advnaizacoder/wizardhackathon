@@ -36,6 +36,7 @@ export const config = {
     insforge: clean(process.env.INSFORGE_API_KEY) || "",
     insforgeDbUrl: clean(process.env.INSFORGE_DB_URL) || "",
     anthropic: clean(process.env.ANTHROPIC_API_KEY) || "",
+    sportsdata: clean(process.env.SPORTSDATA_API_KEY) || "",
   },
 };
 
@@ -48,5 +49,6 @@ export function integrationStatus() {
     tavily: has("tavily") ? "live" : "mock",
     insforge: has("insforge") ? "live" : "mock",
     llm: has("anthropic") || has("insforge") ? "live" : "mock",
+    sportsdata: has("sportsdata") ? "live" : "mock",
   };
 }

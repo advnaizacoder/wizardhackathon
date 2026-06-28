@@ -42,6 +42,10 @@ const STAT_BASELINE = {
   rushing_yards: 70,
   receiving_yards: 68,
   receptions: 5,
+  wins: 9,
+  // generic team/game totals
+  game_total: 45,
+  team_total: 22,
   // soccer (player)
   goals: 0.6,
   shots: 2.4,
@@ -118,5 +122,7 @@ export function mockPlayerData(player, stat, line) {
     hitRateLast5: hitCount === null ? null : `${hitCount}/5`,
     injury,
     source: "mock",
+    // Provenance: these numbers are plausible placeholders, NOT real results.
+    dataSource: "illustrative",
   };
 }

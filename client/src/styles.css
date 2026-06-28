@@ -459,8 +459,32 @@ body::before {
 .leg.Fade  { border-left-color: var(--fade); }
 
 .leg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-3); }
+.leg-ident { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
 .leg-title { font-size: var(--fs-md); font-weight: 700; line-height: 1.35; }
 .leg-title .line-txt { color: var(--text-dim); font-weight: 600; font-size: var(--fs-base); }
+
+/* Entity media: photo / flag, with a monogram fallback. */
+.leg-avatar {
+  flex: 0 0 auto; width: 38px; height: 38px; border-radius: 50%;
+  object-fit: cover; background: var(--panel-3);
+  border: 1px solid var(--hairline-2);
+}
+.leg-avatar.flag { border-radius: var(--r-sm); object-fit: cover; }
+.leg-avatar.mono {
+  display: inline-flex; align-items: center; justify-content: center;
+  font-weight: 800; font-size: var(--fs-md); color: var(--text);
+  background: linear-gradient(135deg, var(--panel-3), var(--panel-2));
+}
+
+/* Provenance pill: makes illustrative-vs-live unmistakable. Sits above the
+   reasoning so the disclaimer is read before any cited numbers. */
+.prov-pill {
+  display: inline-block; margin: var(--s-3) 0 0;
+  font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.3px;
+  padding: 2px var(--s-2); border-radius: var(--r-pill); white-space: nowrap;
+}
+.prov-pill.illustrative { color: var(--risky); background: var(--risky-bg); border: 1px solid var(--risky-line); }
+.prov-pill.live { color: var(--sharp); background: var(--sharp-bg); border: 1px solid var(--sharp-line); }
 
 .badge {
   display: inline-flex; align-items: center; gap: var(--s-1);
